@@ -275,18 +275,23 @@ function createRenderer(canvas, actions) {
     ctx.fillRect(0, BAR_TOP, W, BAR_H);
     ctx.fillStyle = C.woodDark;
     ctx.fillRect(0, BAR_TOP, W, 2);
-    const bw = (W - PAD * 2 - 16) / 3;
+    const cnt = state.adEnabled ? 3 : 2;
+    const bw = (W - PAD * 2 - 8 * (cnt - 1)) / cnt;
     const by = BAR_TOP + 12;
     if (!state.panel) {
       button('种子商店', PAD, by, bw, 44, () => actions.openPanel('shop'),
         { bg: C.greenDark, icon: 'icon:seedBag', size: 13 });
       button('一键卖出', PAD + bw + 8, by, bw, 44, () => actions.onSellAll(),
         { bg: C.orange, icon: 'icon:goldCoin', size: 13 });
-      button('免费领种子', PAD + (bw + 8) * 2, by, bw, 44, () => actions.onFreeSeed(),
-        { bg: C.teal, icon: 'icon:seedBag', size: 12 });
+      if (state.adEnabled) {
+        button('免费领种子', PAD + (bw + 8) * 2, by, bw, 44, () => actions.onFreeSeed(),
+          { bg: C.teal, icon: 'icon:seedBag', size: 12 });
+      }
     }
     const used = state.todayGrants;
-    text(`今日广告：加速 ${used.speedUp || 0}/${cfg.DAILY_LIMIT.speedUp} · 双倍券 ${used.doubleTicket || 0}/${cfg.DAILY_LIMIT.doubleTicket} · 种子 ${used.freeSeed || 0}/${cfg.DAILY_LIMIT.freeSeed}`,
+    text(state.adEnabled
+      ? `今日广告：加速 ${used.speedUp || 0}/${cfg.DAILY_LIMIT.speedUp} · 双倍券 ${used.doubleTicket || 0}/${cfg.DAILY_LIMIT.doubleTicket} · 种子 ${used.freeSeed || 0}/${cfg.DAILY_LIMIT.freeSeed}`
+      : '纯单机经营 · 广告功能待开通',
       W / 2, BAR_TOP + 68, 10, '#fff8e1', 'center');
   }
 
@@ -353,11 +358,15 @@ function createRenderer(canvas, actions) {
             () => actions.onPlant(p.plotIndex, crop.id), { bg: C.green, size: 12 });
         }
       });
-      const left = cfg.DAILY_LIMIT.freeSeed - (state.todayGrants.freeSeed || 0);
       if (p.type === 'shop') {
-        button(`看广告免费领${cfg.CROPS[cfg.FREE_SEED_CROP].name}种子（今日剩 ${left} 次）`,
-          px + 12, py + 250, pw - 24, 40, () => actions.onFreeSeed(),
-          { bg: C.teal, size: 11, icon: 'icon:seedBag', iconSize: 16 });
+        if (state.adEnabled) {
+          const left = cfg.DAILY_LIMIT.freeSeed - (state.todayGrants.freeSeed || 0);
+          button(`看广告免费领${cfg.CROPS[cfg.FREE_SEED_CROP].name}种子（今日剩 ${left} 次）`,
+            px + 12, py + 250, pw - 24, 40, () => actions.onFreeSeed(),
+            { bg: C.teal, size: 11, icon: 'icon:seedBag', iconSize: 16 });
+        } else {
+          text('广告奖励待开通，请直接购买种子', px + pw / 2, py + 268, 12, C.muted, 'center');
+        }
         text('广告奖励均为游戏内虚拟道具，不可提现', px + pw / 2, py + 318, 10, C.muted, 'center');
       } else {
         button('去商店买种子', px + 12, py + 250, pw - 24, 34,
@@ -374,17 +383,22 @@ function createRenderer(canvas, actions) {
       text(`${crop.name} · 地块 ${p.plotIndex + 1}`, px + 64, py + 66, 14, C.text, 'left', true);
       if (!mature) {
         text(`还需 ${fmtTime(plot.matureAt - (Date.now() + state.timeOffset))} 成熟`, px + 64, py + 88, 12, C.muted, 'left');
-        const left = cfg.DAILY_LIMIT.speedUp - (state.todayGrants.speedUp || 0);
-        button(`看广告加速 30 分钟（今日剩 ${left} 次）`, px + 16, py + 118, pw - 32, 44,
-          () => actions.onSpeedUp(p.plotIndex), { bg: C.teal, size: 13 });
+        if (state.adEnabled) {
+          const left = cfg.DAILY_LIMIT.speedUp - (state.todayGrants.speedUp || 0);
+          button(`看广告加速 30 分钟（今日剩 ${left} 次）`, px + 16, py + 118, pw - 32, 44,
+            () => actions.onSpeedUp(p.plotIndex), { bg: C.teal, size: 13 });
+        } else {
+          text('等待成熟即可收菜', px + 16, py + 134, 11, C.muted, 'left');
+        }
       } else {
         const tickets = itemCount(state, 'ticket', cfg.DOUBLE_TICKET_KEY);
         text(`收成 ${crop.name} ×1（售出 ${crop.sellPrice} 金币）`, px + 16, py + 100, 12, C.muted, 'left');
+        const fullW = tickets > 0 || !state.adEnabled;
         button(tickets > 0 ? `使用双倍券收菜 ×2（余 ${tickets} 张）` : '收菜 ×1',
-          px + 16, py + 130, tickets > 0 ? pw - 32 : (pw - 40) / 2, 44,
+          px + 16, py + 130, fullW ? pw - 32 : (pw - 40) / 2, 44,
           () => actions.onHarvest(p.plotIndex, tickets > 0),
           { bg: C.orange, size: 13, icon: tickets > 0 ? 'icon:doubleTicket' : null, iconSize: 20 });
-        if (tickets === 0) {
+        if (tickets === 0 && state.adEnabled) {
           const left = cfg.DAILY_LIMIT.doubleTicket - (state.todayGrants.doubleTicket || 0);
           button(`看广告领双倍券（剩 ${left} 次）`, px + 24 + (pw - 40) / 2, py + 130, (pw - 40) / 2, 44,
             () => actions.onDoubleTicket(), { bg: C.teal, size: 12 });

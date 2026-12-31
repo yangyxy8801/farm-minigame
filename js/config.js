@@ -1,12 +1,19 @@
 /**
- * 全局配置：上线前只需改这里三处（AppID 在 project.config.json）
+ * 全局配置：上线前只需改这里两处（AppID 在 project.config.json）
  * 1. CLOUD_ENV：微信云开发环境 ID
- * 2. AD_UNIT_ID：微信流量主激励视频广告位 ID
- * 3. USE_LOCAL_DEV：确认上面两项都配好后改为 false
+ * 2. AD_UNIT_ID：微信流量主激励视频广告位 ID（上线跑 UV≥100 后开通流量主获取）
+ *
+ * USE_LOCAL_DEV 由 CLOUD_ENV 自动决定，无需手改：
+ * - 未填 CLOUD_ENV：本地调试模式（数据存本地、广告为模拟演示，仅用于开发/网页试玩）
+ * - 已填 CLOUD_ENV：线上模式（数据走云函数，服务端权威校验）
+ * AD_ENABLED 自动决定广告入口是否展示：
+ * - 本地调试模式或已配置 AD_UNIT_ID 时显示广告入口
+ * - 线上模式但尚未拿到广告位时自动隐藏广告入口，避免提审时出现模拟广告或报错
  */
 const CLOUD_ENV = '';
 const AD_UNIT_ID = '';
-const USE_LOCAL_DEV = !CLOUD_ENV || !AD_UNIT_ID;
+const USE_LOCAL_DEV = !CLOUD_ENV;
+const AD_ENABLED = USE_LOCAL_DEV || !!AD_UNIT_ID;
 
 const DESIGN_WIDTH = 375;
 
@@ -38,6 +45,7 @@ module.exports = {
   CLOUD_ENV,
   AD_UNIT_ID,
   USE_LOCAL_DEV,
+  AD_ENABLED,
   DESIGN_WIDTH,
   BG_IMG,
   ICONS,

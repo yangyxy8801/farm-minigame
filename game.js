@@ -13,6 +13,7 @@ if (!cfg.USE_LOCAL_DEV) {
 const canvas = wx.createCanvas();
 const state = {
   localDev: cfg.USE_LOCAL_DEV,
+  adEnabled: cfg.AD_ENABLED,
   serverTime: Date.now(),
   timeOffset: 0,
   player: { gold: cfg.INITIAL_GOLD, level: 1 },
@@ -68,6 +69,10 @@ function run(action, payload, afterOk) {
 }
 
 function watchAdThen(rewardType, extra) {
+  if (!cfg.AD_ENABLED) {
+    showToast('广告功能暂未开放');
+    return;
+  }
   if (state.busy) return;
   state.busy = true;
   backend.watchRewardedAd().then((watched) => {
