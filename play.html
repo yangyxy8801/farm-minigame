@@ -1,0 +1,1006 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>我的小菜园 · 网页试玩版</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; height: 100%; background: #2e3b2f; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  .wrap { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 10px; gap: 8px; }
+  .topbar { width: 100%; max-width: 420px; color: #e8f5e9; font-size: 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .topbar button { background: #43a047; color: #fff; border: 0; border-radius: 6px; padding: 5px 10px; font-size: 12px; cursor: pointer; }
+  #game { display: block; border-radius: 14px; box-shadow: 0 12px 36px rgba(0,0,0,.35); touch-action: none; }
+  .tip { width: 100%; max-width: 420px; color: #c8e6c9; font-size: 11px; opacity: .85; text-align: center; }
+  #adMask { position: fixed; inset: 0; background: rgba(0,0,0,.72); display: none; align-items: center; justify-content: center; z-index: 99; }
+  #adMask.show { display: flex; }
+  .adCard { width: 300px; background: #fff8e1; border: 4px solid #8d6e63; border-radius: 14px; padding: 22px 18px; text-align: center; color: #3e2723; }
+  .adCard h3 { margin: 0 0 8px; font-size: 17px; }
+  .adCard p { margin: 0 0 14px; font-size: 12px; color: #6d4c41; }
+  .adBar { height: 8px; background: #d7ccc8; border-radius: 4px; overflow: hidden; margin-bottom: 14px; }
+  .adBar i { display: block; height: 100%; width: 0; background: #43a047; transition: width .1s linear; }
+  .adCard button { border: 0; border-radius: 8px; padding: 9px 14px; font-size: 13px; cursor: pointer; background: #ef6c00; color: #fff; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <span>我的小菜园 · 网页试玩版</span>
+    <button id="resetBtn">重开存档</button>
+  </div>
+  <canvas id="game"></canvas>
+  <div class="tip">数据保存在本机浏览器 · 广告为模拟演示，无真实收益 · 完整看完才发奖</div>
+</div>
+<div id="adMask"><div class="adCard">
+  <h3>演示激励视频广告</h3>
+  <p id="adText">模拟广告播放中，看完可获得道具</p>
+  <div class="adBar"><i id="adProgress"></i></div>
+  <button id="adSkip">关闭广告（不发奖）</button>
+</div></div>
+<script>
+// ===== 轻量 CommonJS 加载器 =====
+const __mods = {};
+function __define(key, fn) {
+  const m = { exports: {} };
+  __mods[key] = m;
+  fn((id) => {
+    const dir = key.includes('/') ? key.slice(0, key.lastIndexOf('/')) : '';
+    const k = (id.startsWith('./') ? dir + '/' + id.slice(2) : id).replace(/\.js$/, '').replace(/^\/+/, '').replace(/\/+/g, '/');
+    if (!__mods[k]) throw new Error('module missing: ' + k + ' from ' + key);
+    return __mods[k].exports;
+  }, m, m.exports);
+}
+const require = (id) => __mods[id.replace(/^\.\//, '').replace(/\.js$/, '')].exports;
+
+// ===== 浏览器 wx API 适配 =====
+const canvas = document.getElementById('game');
+const STORE_KEY = 'farm_dev_state_v1';
+function measure() {
+  const mobile = window.innerWidth < 600;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cssW = mobile ? window.innerWidth : 375;
+  const cssH = mobile ? window.innerHeight - 84 : Math.min(667, window.innerHeight - 84);
+  canvas.style.width = cssW + 'px';
+  canvas.style.height = cssH + 'px';
+  canvas.width = Math.round(cssW * dpr);
+  canvas.height = Math.round(cssH * dpr);
+}
+measure();
+window.addEventListener('resize', () => location.reload());
+
+const touchHandlers = [];
+const wx = {
+  createCanvas: () => canvas,
+  getSystemInfoSync: () => ({ windowWidth: canvas.width, windowHeight: canvas.height }),
+  createImage: () => new Image(),
+  getStorageSync: (k) => {
+    try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; }
+  },
+  setStorageSync: (k, v) => localStorage.setItem(k, JSON.stringify(v)),
+  showToast: () => {},
+  onTouchStart: (fn) => touchHandlers.push(fn)
+};
+
+function emitTouch(clientX, clientY) {
+  const r = canvas.getBoundingClientRect();
+  const x = (clientX - r.left) * (canvas.width / r.width);
+  const y = (clientY - r.top) * (canvas.height / r.height);
+  touchHandlers.forEach((fn) => fn({ touches: [{ clientX: x, clientY: y }] }));
+}
+canvas.addEventListener('pointerdown', (e) => { e.preventDefault(); emitTouch(e.clientX, e.clientY); });
+
+document.getElementById('resetBtn').onclick = () => {
+  localStorage.removeItem(STORE_KEY);
+  location.reload();
+};
+
+// ===== 网页版模拟激励视频（完整看完才发奖）=====
+const adMask = document.getElementById('adMask');
+const adProgress = document.getElementById('adProgress');
+const adText = document.getElementById('adText');
+function playDemoAd() {
+  return new Promise((resolve) => {
+    const DURATION = 3000;
+    const start = Date.now();
+    adMask.classList.add('show');
+    adProgress.style.width = '0%';
+    adText.textContent = '模拟广告播放中，看完可获得道具';
+    let done = false;
+    const timer = setInterval(() => {
+      const pct = Math.min(100, (Date.now() - start) / DURATION * 100);
+      adProgress.style.width = pct + '%';
+      adText.textContent = '模拟广告播放中 ' + Math.ceil((DURATION - (Date.now() - start)) / 1000) + ' 秒…';
+      if (pct >= 100) finish(true);
+    }, 80);
+    function finish(ended) {
+      if (done) return;
+      done = true;
+      clearInterval(timer);
+      adMask.classList.remove('show');
+      document.getElementById('adSkip').onclick = null;
+      resolve(ended);
+    }
+    document.getElementById('adSkip').onclick = () => finish(false);
+  });
+}
+
+// ===== 载入真实游戏源码 =====
+__define("js/config", function(require, module, exports){
+/**
+ * 全局配置：上线前只需改这里三处（AppID 在 project.config.json）
+ * 1. CLOUD_ENV：微信云开发环境 ID
+ * 2. AD_UNIT_ID：微信流量主激励视频广告位 ID
+ * 3. USE_LOCAL_DEV：确认上面两项都配好后改为 false
+ */
+const CLOUD_ENV = '';
+const AD_UNIT_ID = '';
+const USE_LOCAL_DEV = !CLOUD_ENV || !AD_UNIT_ID;
+
+const DESIGN_WIDTH = 375;
+
+const BG_IMG = 'images/farm-bg.jpg';
+const ICONS = {
+  seedBag: 'images/icon-seed-bag.png',
+  doubleTicket: 'images/icon-double-ticket.png',
+  goldCoin: 'images/icon-gold-coin.png'
+};
+
+const CROPS = {
+  cabbage: { id: 'cabbage', name: '小白菜', growMs: 30 * 1000, seedPrice: 5, sellPrice: 12, color: '#7cb342', img: 'images/crop-cabbage.png' },
+  carrot:  { id: 'carrot',  name: '胡萝卜', growMs: 5 * 60 * 1000, seedPrice: 20, sellPrice: 55, color: '#fb8c00', img: 'images/crop-carrot.png' },
+  tomato:  { id: 'tomato',  name: '番茄',   growMs: 30 * 60 * 1000, seedPrice: 80, sellPrice: 230, color: '#e53935', img: 'images/crop-tomato.png' }
+};
+const CROP_LIST = [CROPS.cabbage, CROPS.carrot, CROPS.tomato];
+
+const PLOT_COUNT = 6;
+const INITIAL_GOLD = 100;
+const INITIAL_SEEDS = { cabbage: 6, carrot: 3, tomato: 1 };
+
+const SPEED_UP_MS = 30 * 60 * 1000;      // 看广告一键加速 30 分钟
+const DAILY_LIMIT = { speedUp: 3, doubleTicket: 3, freeSeed: 2 };
+const FREE_SEED_CROP = 'tomato';          // 免费领稀有种子：番茄种子 1 包
+const FREE_SEED_COUNT = 1;
+const DOUBLE_TICKET_KEY = 'double_ticket';
+
+module.exports = {
+  CLOUD_ENV,
+  AD_UNIT_ID,
+  USE_LOCAL_DEV,
+  DESIGN_WIDTH,
+  BG_IMG,
+  ICONS,
+  CROPS,
+  CROP_LIST,
+  PLOT_COUNT,
+  INITIAL_GOLD,
+  INITIAL_SEEDS,
+  SPEED_UP_MS,
+  DAILY_LIMIT,
+  FREE_SEED_CROP,
+  FREE_SEED_COUNT,
+  DOUBLE_TICKET_KEY
+};
+
+});
+__define("js/backend", function(require, module, exports){
+/**
+ * 数据层：统一封装云端调用与本地开发调试模式
+ * 线上模式：所有权威状态在云函数 farm 中，客户端仅展示
+ * 本地模式：仅用于开发调试，使用 wx.setStorageSync 模拟相同接口
+ */
+const cfg = require('./config.js');
+
+const STORAGE_KEY = 'farm_dev_state_v1';
+
+function statDate(now) {
+  return new Date(now + 8 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+function itemKey(kind, id) {
+  return `${kind}:${id}`;
+}
+
+function newNonce() {
+  return `${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function initLocalState() {
+  const now = Date.now();
+  const items = {};
+  Object.keys(cfg.INITIAL_SEEDS).forEach((cropId) => {
+    items[itemKey('seed', cropId)] = cfg.INITIAL_SEEDS[cropId];
+    items[itemKey('crop', cropId)] = 0;
+  });
+  items[itemKey('ticket', cfg.DOUBLE_TICKET_KEY)] = 0;
+  const plots = [];
+  for (let i = 0; i < cfg.PLOT_COUNT; i++) {
+    plots.push({ plotIndex: i, cropId: null, plantedAt: 0, matureAt: 0 });
+  }
+  return {
+    statDate: statDate(now),
+    player: { gold: cfg.INITIAL_GOLD, level: 1 },
+    plots,
+    items,
+    todayGrants: { speedUp: 0, doubleTicket: 0, freeSeed: 0 },
+    nonceLog: []
+  };
+}
+
+function loadLocal() {
+  let s = null;
+  try { s = wx.getStorageSync(STORAGE_KEY); } catch (e) {}
+  if (!s || !s.player || !s.plots) {
+    s = initLocalState();
+    wx.setStorageSync(STORAGE_KEY, s);
+  }
+  const today = statDate(Date.now());
+  if (s.statDate !== today) {
+    s.statDate = today;
+    s.todayGrants = { speedUp: 0, doubleTicket: 0, freeSeed: 0 };
+    s.nonceLog = [];
+    wx.setStorageSync(STORAGE_KEY, s);
+  }
+  return s;
+}
+
+function saveLocal(s) {
+  wx.setStorageSync(STORAGE_KEY, s);
+}
+
+function localCall(action, payload) {
+  const s = loadLocal();
+  const now = Date.now();
+  const fail = (msg) => ({ ok: false, error: msg });
+  const snapshot = () => ({
+    ok: true, serverTime: now, player: s.player, plots: s.plots,
+    items: s.items, todayGrants: s.todayGrants
+  });
+
+  if (action === 'getState') {
+    return Promise.resolve(snapshot());
+  }
+  if (action === 'plant') {
+    const p = s.plots[payload.plotIndex];
+    const crop = cfg.CROPS[payload.cropId];
+    if (!p || !crop) return Promise.resolve(fail('参数无效'));
+    if (p.cropId) return Promise.resolve(fail('这块地已有作物'));
+    const k = itemKey('seed', payload.cropId);
+    if ((s.items[k] || 0) < 1) return Promise.resolve(fail('种子不足，请先购买或看广告领取'));
+    s.items[k] -= 1;
+    p.cropId = payload.cropId;
+    p.plantedAt = now;
+    p.matureAt = now + crop.growMs;
+    saveLocal(s);
+    return Promise.resolve({ ok: true, matureAt: p.matureAt });
+  }
+  if (action === 'harvest') {
+    const p = s.plots[payload.plotIndex];
+    if (!p) return Promise.resolve(fail('参数无效'));
+    if (!p.cropId) return Promise.resolve(fail('这块地是空的'));
+    if (p.matureAt > now) return Promise.resolve(fail('作物尚未成熟'));
+    const tKey = itemKey('ticket', cfg.DOUBLE_TICKET_KEY);
+    if (payload.useDouble && (s.items[tKey] || 0) < 1) return Promise.resolve(fail('双倍券不足'));
+    const qty = payload.useDouble ? 2 : 1;
+    if (payload.useDouble) s.items[tKey] -= 1;
+    const cKey = itemKey('crop', p.cropId);
+    s.items[cKey] = (s.items[cKey] || 0) + qty;
+    const cropId = p.cropId;
+    p.cropId = null;
+    p.plantedAt = 0;
+    p.matureAt = 0;
+    saveLocal(s);
+    return Promise.resolve({ ok: true, cropId, qty, usedDouble: !!payload.useDouble });
+  }
+  if (action === 'sellAll') {
+    let total = 0;
+    let count = 0;
+    Object.keys(cfg.CROPS).forEach((cropId) => {
+      const k = itemKey('crop', cropId);
+      const qty = s.items[k] || 0;
+      if (qty > 0) {
+        total += qty * cfg.CROPS[cropId].sellPrice;
+        count += qty;
+        s.items[k] = 0;
+      }
+    });
+    if (count === 0) return Promise.resolve(fail('仓库里没有可卖出的作物'));
+    s.player.gold += total;
+    saveLocal(s);
+    return Promise.resolve({ ok: true, total, count });
+  }
+  if (action === 'buySeed') {
+    const crop = cfg.CROPS[payload.cropId];
+    const count = Number(payload.count);
+    if (!crop || !Number.isInteger(count) || count < 1 || count > 10) {
+      return Promise.resolve(fail('参数无效'));
+    }
+    const cost = crop.seedPrice * count;
+    if (s.player.gold < cost) return Promise.resolve(fail('金币不足'));
+    s.player.gold -= cost;
+    const k = itemKey('seed', payload.cropId);
+    s.items[k] = (s.items[k] || 0) + count;
+    saveLocal(s);
+    return Promise.resolve({ ok: true, cost });
+  }
+  if (action === 'grantAdReward') {
+    const type = payload.rewardType;
+    const nonce = payload.nonce;
+    if (!Object.prototype.hasOwnProperty.call(cfg.DAILY_LIMIT, type)) {
+      return Promise.resolve(fail('奖励类型无效'));
+    }
+    if (!nonce || s.nonceLog.indexOf(nonce) !== -1) {
+      return Promise.resolve({ ok: true, duplicate: true });
+    }
+    if ((s.todayGrants[type] || 0) >= cfg.DAILY_LIMIT[type]) {
+      return Promise.resolve(fail('今日该奖励次数已用完'));
+    }
+    let detail = '';
+    if (type === 'speedUp') {
+      const p = s.plots[payload.targetPlotIndex];
+      if (!p || !p.cropId || p.matureAt <= now) {
+        return Promise.resolve(fail('该地块没有正在生长的作物'));
+      }
+      p.matureAt = Math.max(now, p.matureAt - cfg.SPEED_UP_MS);
+      detail = `已加速地块 ${payload.targetPlotIndex + 1}`;
+    } else if (type === 'doubleTicket') {
+      const k = itemKey('ticket', cfg.DOUBLE_TICKET_KEY);
+      s.items[k] = (s.items[k] || 0) + 1;
+      detail = '双倍收成券 +1';
+    } else if (type === 'freeSeed') {
+      const k = itemKey('seed', cfg.FREE_SEED_CROP);
+      s.items[k] = (s.items[k] || 0) + cfg.FREE_SEED_COUNT;
+      detail = `${cfg.FREE_SEED_CROP} 种子 +${cfg.FREE_SEED_COUNT}`;
+    }
+    s.todayGrants[type] = (s.todayGrants[type] || 0) + 1;
+    s.nonceLog.push(nonce);
+    saveLocal(s);
+    return Promise.resolve({ ok: true, detail });
+  }
+  return Promise.resolve(fail('未知操作'));
+}
+
+function call(action, payload) {
+  if (cfg.USE_LOCAL_DEV) return localCall(action, payload || {});
+  return wx.cloud.callFunction({
+    name: 'farm',
+    data: Object.assign({ action }, payload || {})
+  }).then((res) => res.result).catch(() => ({ ok: false, error: '网络异常，请稍后重试' }));
+}
+
+let rewardedAd = null;
+function watchRewardedAd() {
+  if (cfg.USE_LOCAL_DEV) {
+    // 仅开发调试：模拟广告播放，不产生任何广告收入
+    wx.showToast({ title: '开发模式：模拟看完广告', icon: 'none' });
+    return new Promise((resolve) => setTimeout(() => resolve(true), 900));
+  }
+  if (!rewardedAd) {
+    rewardedAd = wx.createRewardedVideoAd({ adUnitId: cfg.AD_UNIT_ID });
+    rewardedAd.load();
+  }
+  return new Promise((resolve) => {
+    const onClose = (res) => {
+      rewardedAd.offClose(onClose);
+      resolve(!!(res && res.isEnded));
+    };
+    rewardedAd.onClose(onClose);
+    rewardedAd.show().catch(() => {
+      rewardedAd.load().then(() => rewardedAd.show()).catch(() => {
+        rewardedAd.offClose(onClose);
+        wx.showToast({ title: '广告加载失败，请稍后重试', icon: 'none' });
+        resolve(false);
+      });
+    });
+  });
+}
+
+module.exports = { call, watchRewardedAd, newNonce, isLocalDev: cfg.USE_LOCAL_DEV };
+
+});
+__define("js/renderer", function(require, module, exports){
+/**
+ * Canvas 渲染与触控命中：正式农场皮肤（背景/作物/种子袋/双倍券/金币图标 + 木框泥土地块）
+ * 竖屏设计宽 375，自适应高度；图片异步加载，加载前用色块兜底
+ */
+const cfg = require('./config.js');
+
+function createRenderer(canvas, actions) {
+  const ctx = canvas.getContext('2d');
+  const info = wx.getSystemInfoSync();
+  const scale = info.windowWidth / cfg.DESIGN_WIDTH;
+  canvas.width = info.windowWidth;
+  canvas.height = info.windowHeight;
+  const W = cfg.DESIGN_WIDTH;
+  const H = info.windowHeight / scale;
+  const PAD = 16;
+  const GAP = 10;
+  const CELL_W = (W - PAD * 2 - GAP) / 2;
+  const CELL_H = 104;
+  const HUD_H = 58;
+  const BAR_H = 84;
+  const BAR_TOP = H - BAR_H;
+  const FARM_TOP = Math.min(225, Math.max(150, BAR_TOP - CELL_H * 3 - GAP * 2 - 20));
+
+  const C = {
+    wood: '#a1887f',
+    woodDark: '#795548',
+    woodLight: '#d7ccc8',
+    soil: '#6d4c41',
+    soilLight: '#8d6e63',
+    cream: '#fff8e1',
+    green: '#43a047',
+    greenDark: '#2e7d32',
+    teal: '#00897b',
+    orange: '#ef6c00',
+    gold: '#ffca28',
+    text: '#3e2723',
+    muted: '#8d6e63'
+  };
+
+  const images = {};
+  function loadImage(key, src) {
+    const img = wx.createImage();
+    img.onload = () => { images[key] = img; };
+    img.onerror = () => { images[key] = null; };
+    img.src = src;
+  }
+  loadImage('bg', cfg.BG_IMG);
+  cfg.CROP_LIST.forEach((crop) => loadImage(`crop:${crop.id}`, crop.img));
+  Object.keys(cfg.ICONS).forEach((key) => loadImage(`icon:${key}`, cfg.ICONS[key]));
+
+  let regions = [];
+
+  function rr(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function text(str, x, y, size, color, align, bold) {
+    ctx.font = `${bold ? 'bold ' : ''}${size}px sans-serif`;
+    ctx.fillStyle = color;
+    ctx.textAlign = align || 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(str, x, y);
+  }
+
+  function drawImg(img, x, y, w, h) {
+    if (img) ctx.drawImage(img, x, y, w, h);
+  }
+
+  function button(label, x, y, w, h, onClick, opts) {
+    const o = opts || {};
+    const bg = o.bg || C.green;
+    ctx.fillStyle = o.shadow === false ? 'transparent' : 'rgba(62,39,35,0.25)';
+    rr(x, y + 3, w, h, 9);
+    ctx.fill();
+    ctx.fillStyle = bg;
+    rr(x, y, w, h, 9);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    rr(x + 2, y + 2, w - 4, h / 2 - 2, 7);
+    ctx.fill();
+    ctx.strokeStyle = o.border || 'rgba(62,39,35,0.35)';
+    ctx.lineWidth = 1;
+    rr(x, y, w, h, 9);
+    ctx.stroke();
+    const fontSize = o.size || 14;
+    const icon = o.icon && images[o.icon];
+    let labelX = x + w / 2;
+    let align = 'center';
+    if (icon) {
+      const iconSize = o.iconSize || 18;
+      ctx.font = `bold ${fontSize}px sans-serif`;
+      const total = iconSize + 4 + ctx.measureText(label).width;
+      const startX = x + w / 2 - total / 2;
+      drawImg(icon, startX, y + h / 2 - iconSize / 2, iconSize, iconSize);
+      labelX = startX + iconSize + 4;
+      align = 'left';
+    }
+    text(label, labelX, y + h / 2, fontSize, o.fg || '#ffffff', align, true);
+    if (onClick) regions.push({ x, y, w, h, onClick });
+  }
+
+  function fmtTime(ms) {
+    if (ms <= 0) return '已成熟';
+    const s = Math.ceil(ms / 1000);
+    if (s < 60) return `${s} 秒`;
+    const m = Math.floor(s / 60);
+    const rs = s % 60;
+    if (m < 60) return `${m} 分 ${rs} 秒`;
+    return `${Math.floor(m / 60)} 时 ${m % 60} 分`;
+  }
+
+  function itemCount(state, kind, id) {
+    return state.items[`${kind}:${id}`] || 0;
+  }
+
+  function drawBackground() {
+    if (images.bg) {
+      const top = images.bg.height * 0.26;
+      ctx.drawImage(images.bg, 0, top, images.bg.width, images.bg.height - top, 0, 0, W, H);
+    } else {
+      ctx.fillStyle = '#8bc34a';
+      ctx.fillRect(0, 0, W, H);
+    }
+  }
+
+  function drawSprout(cx, cy, size) {
+    ctx.strokeStyle = '#2e7d32';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + size * 0.4);
+    ctx.lineTo(cx, cy - size * 0.1);
+    ctx.stroke();
+    ctx.fillStyle = '#66bb6a';
+    ctx.beginPath();
+    ctx.ellipse(cx - size * 0.22, cy - size * 0.05, size * 0.22, size * 0.12, -0.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(cx + size * 0.22, cy - size * 0.05, size * 0.22, size * 0.12, 0.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawPlotCard(x, y, plot, now, i, state) {
+    const crop = plot.cropId ? cfg.CROPS[plot.cropId] : null;
+    const mature = crop && plot.matureAt <= now;
+    const pct = crop ? Math.max(0, Math.min(1, 1 - (plot.matureAt - now) / crop.growMs)) : 0;
+
+    ctx.fillStyle = 'rgba(46,35,25,0.25)';
+    rr(x + 2, y + 3, CELL_W, CELL_H, 10);
+    ctx.fill();
+    ctx.fillStyle = mature ? '#ffe082' : C.wood;
+    rr(x, y, CELL_W, CELL_H, 10);
+    ctx.fill();
+    ctx.strokeStyle = C.woodDark;
+    ctx.lineWidth = 1.5;
+    rr(x, y, CELL_W, CELL_H, 10);
+    ctx.stroke();
+
+    const sx = x + 6;
+    const sy = y + 6;
+    const sw = CELL_W - 12;
+    const sh = CELL_H - 12;
+    ctx.fillStyle = C.soil;
+    rr(sx, sy, sw, sh, 7);
+    ctx.fill();
+    ctx.strokeStyle = C.soilLight;
+    ctx.lineWidth = 1;
+    for (let r = 0; r < 3; r++) {
+      const ly = sy + 12 + r * 12;
+      ctx.beginPath();
+      ctx.moveTo(sx + 8, ly);
+      ctx.lineTo(sx + sw - 8, ly);
+      ctx.stroke();
+    }
+    [[sx + 6, sy + 6], [sx + sw - 6, sy + 6], [sx + 6, sy + sh - 6], [sx + sw - 6, sy + sh - 6]]
+      .forEach((pt) => {
+        ctx.fillStyle = '#4e342e';
+        ctx.beginPath();
+        ctx.arc(pt[0], pt[1], 2, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+    const cx = x + CELL_W / 2;
+    if (!crop) {
+      ctx.fillStyle = 'rgba(255,248,225,0.92)';
+      rr(x + 18, y + 32, CELL_W - 36, 24, 6);
+      ctx.fill();
+      text(`地块 ${i + 1} · 空地`, cx, y + 44, 12, C.text, 'center', true);
+      text('点击播种', cx, y + 74, 11, '#ffe082', 'center', true);
+    } else {
+      const iconSize = mature ? 54 : 30 + 22 * pct;
+      if (mature) {
+        ctx.fillStyle = 'rgba(255,202,40,0.28)';
+        ctx.beginPath();
+        ctx.arc(cx, y + 44, 34, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (pct < 0.35) {
+        drawSprout(cx, y + 46, 30);
+      }
+      ctx.save();
+      if (!mature) ctx.globalAlpha = 0.6 + 0.35 * pct;
+      drawImg(images[`crop:${crop.id}`], cx - iconSize / 2, y + 44 - iconSize / 2, iconSize, iconSize);
+      ctx.restore();
+      if (!images[`crop:${crop.id}`] && pct >= 0.35) {
+        ctx.fillStyle = crop.color;
+        ctx.beginPath();
+        ctx.arc(cx, y + 44, iconSize * 0.34, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.fillStyle = 'rgba(255,248,225,0.94)';
+      rr(x + 8, y + 8, 66, 19, 5);
+      ctx.fill();
+      text(`${crop.name} ${i + 1}`, x + 41, y + 18, 11, C.text, 'center', true);
+
+      if (mature) {
+        ctx.fillStyle = C.orange;
+        rr(x + CELL_W - 48, y + 8, 40, 19, 5);
+        ctx.fill();
+        text('可收', x + CELL_W - 28, y + 18, 11, '#ffffff', 'center', true);
+        text('点击收菜', cx, y + 90, 11, '#fff8e1', 'center', true);
+      } else {
+        ctx.fillStyle = 'rgba(0,0,0,0.35)';
+        rr(x + 12, y + 82, CELL_W - 24, 8, 4);
+        ctx.fill();
+        ctx.fillStyle = '#9ccc65';
+        rr(x + 12, y + 82, (CELL_W - 24) * pct, 8, 4);
+        ctx.fill();
+        text(fmtTime(plot.matureAt - now), cx, y + 70, 10, '#fff8e1', 'center');
+      }
+    }
+
+    if (!state.panel) {
+      regions.push({ x, y, w: CELL_W, h: CELL_H, onClick: () => actions.onPlotTap(i) });
+    }
+  }
+
+  function drawHud(state) {
+    ctx.fillStyle = 'rgba(46,125,50,0.94)';
+    ctx.fillRect(0, 0, W, HUD_H);
+    ctx.fillStyle = C.woodDark;
+    ctx.fillRect(0, HUD_H - 2, W, 2);
+
+    if (images['icon:goldCoin']) {
+      drawImg(images['icon:goldCoin'], PAD, 10, 20, 20);
+    } else {
+      ctx.fillStyle = C.gold;
+      ctx.beginPath();
+      ctx.arc(PAD + 10, 20, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#f57f17';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+    text('我的小菜园', PAD + 26, 20, 17, '#ffffff', 'left', true);
+    text(`金币 ${state.player.gold}`, PAD + 26, 43, 13, '#fff8e1', 'left');
+
+    const boxW = 110;
+    const boxX = W - PAD - boxW;
+    ctx.fillStyle = 'rgba(255,248,225,0.2)';
+    rr(boxX, 11, boxW, 36, 8);
+    ctx.fill();
+    drawImg(images['icon:doubleTicket'], boxX + 4, 16, 26, 26);
+    text(`双倍券 ${itemCount(state, 'ticket', cfg.DOUBLE_TICKET_KEY)}`, boxX + 34, 23, 12, '#ffffff', 'left', true);
+    text(state.localDev ? '开发模式' : '线上模式', boxX + 34, 39, 10, '#c8e6c9', 'left');
+  }
+
+  function drawBar(state) {
+    ctx.fillStyle = C.wood;
+    ctx.fillRect(0, BAR_TOP, W, BAR_H);
+    ctx.fillStyle = C.woodDark;
+    ctx.fillRect(0, BAR_TOP, W, 2);
+    const bw = (W - PAD * 2 - 16) / 3;
+    const by = BAR_TOP + 12;
+    if (!state.panel) {
+      button('种子商店', PAD, by, bw, 44, () => actions.openPanel('shop'),
+        { bg: C.greenDark, icon: 'icon:seedBag', size: 13 });
+      button('一键卖出', PAD + bw + 8, by, bw, 44, () => actions.onSellAll(),
+        { bg: C.orange, icon: 'icon:goldCoin', size: 13 });
+      button('免费领种子', PAD + (bw + 8) * 2, by, bw, 44, () => actions.onFreeSeed(),
+        { bg: C.teal, icon: 'icon:seedBag', size: 12 });
+    }
+    const used = state.todayGrants;
+    text(`今日广告：加速 ${used.speedUp || 0}/${cfg.DAILY_LIMIT.speedUp} · 双倍券 ${used.doubleTicket || 0}/${cfg.DAILY_LIMIT.doubleTicket} · 种子 ${used.freeSeed || 0}/${cfg.DAILY_LIMIT.freeSeed}`,
+      W / 2, BAR_TOP + 68, 10, '#fff8e1', 'center');
+  }
+
+  function drawPanel(state) {
+    ctx.fillStyle = 'rgba(46,35,25,0.55)';
+    ctx.fillRect(0, 0, W, H);
+    const p = state.panel;
+    const pw = W - 36;
+    const ph = p.type === 'shop' ? 336 : (p.type === 'seedSelect' ? 296 : 196);
+    const px = 18;
+    const py = Math.max(42, (H - ph) / 2 - 16);
+
+    ctx.fillStyle = C.woodDark;
+    rr(px + 2, py + 3, pw, ph, 12);
+    ctx.fill();
+    ctx.fillStyle = C.cream;
+    rr(px, py, pw, ph, 12);
+    ctx.fill();
+    ctx.fillStyle = C.wood;
+    rr(px, py, pw, 42, 12);
+    ctx.fill();
+    ctx.fillRect(px, py + 30, pw, 12);
+
+    const titles = { shop: '种子商店', seedSelect: '选择要种下的作物', plotAction: '地块操作' };
+    text(titles[p.type] || '', px + 16, py + 22, 16, '#ffffff', 'left', true);
+    button('×', px + pw - 40, py + 7, 30, 28, () => actions.closePanel(),
+      { bg: C.woodDark, fg: '#ffffff', size: 18, shadow: false });
+
+    if (p.type === 'shop' || p.type === 'seedSelect') {
+      cfg.CROP_LIST.forEach((crop, idx) => {
+        const y = py + 54 + idx * 62;
+        ctx.fillStyle = '#ffffff';
+        rr(px + 12, y, pw - 24, 54, 8);
+        ctx.fill();
+        ctx.strokeStyle = C.woodLight;
+        ctx.lineWidth = 1;
+        rr(px + 12, y, pw - 24, 54, 8);
+        ctx.stroke();
+        ctx.fillStyle = '#f1e8d6';
+        ctx.beginPath();
+        ctx.arc(px + 38, y + 27, 20, 0, Math.PI * 2);
+        ctx.fill();
+        if (images['icon:seedBag']) {
+          drawImg(images['icon:seedBag'], px + 20, y + 9, 36, 36);
+          ctx.fillStyle = '#fff8e1';
+          ctx.beginPath();
+          ctx.arc(px + 52, y + 41, 10, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = C.woodLight;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          drawImg(images[`crop:${crop.id}`], px + 43, y + 32, 18, 18);
+        } else {
+          drawImg(images[`crop:${crop.id}`], px + 22, y + 11, 32, 32);
+        }
+        const label = p.type === 'shop' ? `种子 ${itemCount(state, 'seed', crop.id)}` : `库存 ${itemCount(state, 'seed', crop.id)}`;
+        text(`${crop.name}  ${label}`, px + 64, y + 18, 13, C.text, 'left', true);
+        text(`成熟 ${fmtTime(crop.growMs)} · 售出 ${crop.sellPrice}`, px + 64, y + 38, 11, C.muted, 'left');
+        if (p.type === 'shop') {
+          button(`买1包 ${crop.seedPrice}`, px + pw - 106, y + 12, 82, 30,
+            () => actions.onBuySeed(crop.id), { bg: C.green, size: 12 });
+        } else {
+          button('种下', px + pw - 84, y + 12, 60, 30,
+            () => actions.onPlant(p.plotIndex, crop.id), { bg: C.green, size: 12 });
+        }
+      });
+      const left = cfg.DAILY_LIMIT.freeSeed - (state.todayGrants.freeSeed || 0);
+      if (p.type === 'shop') {
+        button(`看广告免费领${cfg.CROPS[cfg.FREE_SEED_CROP].name}种子（今日剩 ${left} 次）`,
+          px + 12, py + 250, pw - 24, 40, () => actions.onFreeSeed(),
+          { bg: C.teal, size: 11, icon: 'icon:seedBag', iconSize: 16 });
+        text('广告奖励均为游戏内虚拟道具，不可提现', px + pw / 2, py + 318, 10, C.muted, 'center');
+      } else {
+        button('去商店买种子', px + 12, py + 250, pw - 24, 34,
+          () => actions.openPanel('shop'), { bg: C.woodDark, size: 12 });
+      }
+    }
+
+    if (p.type === 'plotAction') {
+      const plot = state.plots[p.plotIndex];
+      const crop = plot && plot.cropId ? cfg.CROPS[plot.cropId] : null;
+      if (!crop) return;
+      const mature = plot.matureAt <= Date.now() + state.timeOffset;
+      drawImg(images[`crop:${crop.id}`], px + 16, py + 52, 40, 40);
+      text(`${crop.name} · 地块 ${p.plotIndex + 1}`, px + 64, py + 66, 14, C.text, 'left', true);
+      if (!mature) {
+        text(`还需 ${fmtTime(plot.matureAt - (Date.now() + state.timeOffset))} 成熟`, px + 64, py + 88, 12, C.muted, 'left');
+        const left = cfg.DAILY_LIMIT.speedUp - (state.todayGrants.speedUp || 0);
+        button(`看广告加速 30 分钟（今日剩 ${left} 次）`, px + 16, py + 118, pw - 32, 44,
+          () => actions.onSpeedUp(p.plotIndex), { bg: C.teal, size: 13 });
+      } else {
+        const tickets = itemCount(state, 'ticket', cfg.DOUBLE_TICKET_KEY);
+        text(`收成 ${crop.name} ×1（售出 ${crop.sellPrice} 金币）`, px + 16, py + 100, 12, C.muted, 'left');
+        button(tickets > 0 ? `使用双倍券收菜 ×2（余 ${tickets} 张）` : '收菜 ×1',
+          px + 16, py + 130, tickets > 0 ? pw - 32 : (pw - 40) / 2, 44,
+          () => actions.onHarvest(p.plotIndex, tickets > 0),
+          { bg: C.orange, size: 13, icon: tickets > 0 ? 'icon:doubleTicket' : null, iconSize: 20 });
+        if (tickets === 0) {
+          const left = cfg.DAILY_LIMIT.doubleTicket - (state.todayGrants.doubleTicket || 0);
+          button(`看广告领双倍券（剩 ${left} 次）`, px + 24 + (pw - 40) / 2, py + 130, (pw - 40) / 2, 44,
+            () => actions.onDoubleTicket(), { bg: C.teal, size: 12 });
+        }
+      }
+    }
+  }
+
+  function drawToast(state) {
+    if (!state.toast) return;
+    const w = W - 60;
+    ctx.fillStyle = 'rgba(62,39,35,0.9)';
+    rr(30, 96, w, 38, 8);
+    ctx.fill();
+    text(state.toast, W / 2, 115, 13, '#fff8e1', 'center');
+  }
+
+  function render(state, now) {
+    regions = [];
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    drawBackground();
+    state.plots.forEach((plot, i) => {
+      const col = i % 2;
+      const row = Math.floor(i / 2);
+      drawPlotCard(PAD + col * (CELL_W + GAP), FARM_TOP + row * (CELL_H + GAP), plot, now, i, state);
+    });
+    drawHud(state);
+    drawBar(state);
+    if (state.panel) drawPanel(state);
+    drawToast(state);
+  }
+
+  function hit(x, y) {
+    for (let i = regions.length - 1; i >= 0; i--) {
+      const r = regions[i];
+      if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) {
+        r.onClick();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  return { render, hit, toDesign: (x, y) => ({ x: x / scale, y: y / scale }) };
+}
+
+module.exports = { createRenderer };
+
+});
+__define("game", function(require, module, exports){
+/**
+ * 微信小游戏《我的小菜园》MVP 入口
+ * 导入微信开发者工具即可运行；上线前按 js/config.js 顶部说明配置云环境与广告位
+ */
+const cfg = require('./js/config.js');
+const backend = require('./js/backend.js');
+const { createRenderer } = require('./js/renderer.js');
+
+if (!cfg.USE_LOCAL_DEV) {
+  wx.cloud.init({ env: cfg.CLOUD_ENV, traceUser: true });
+}
+
+const canvas = wx.createCanvas();
+const state = {
+  localDev: cfg.USE_LOCAL_DEV,
+  serverTime: Date.now(),
+  timeOffset: 0,
+  player: { gold: cfg.INITIAL_GOLD, level: 1 },
+  plots: [],
+  items: {},
+  todayGrants: { speedUp: 0, doubleTicket: 0, freeSeed: 0 },
+  panel: null,
+  toast: '',
+  busy: false
+};
+
+let toastTimer = null;
+function showToast(msg) {
+  state.toast = msg;
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { state.toast = ''; }, 2200);
+}
+
+function refresh() {
+  return backend.call('getState').then((res) => {
+    if (!res || !res.ok) {
+      showToast(res && res.error ? res.error : '加载失败');
+      return;
+    }
+    state.serverTime = res.serverTime;
+    state.timeOffset = res.serverTime - Date.now();
+    state.player = res.player;
+    state.plots = res.plots;
+    state.items = res.items;
+    state.todayGrants = res.todayGrants;
+  });
+}
+
+function run(action, payload, afterOk) {
+  if (state.busy) return;
+  state.busy = true;
+  backend.call(action, payload || {}).then((res) => {
+    state.busy = false;
+    if (!res || !res.ok) {
+      showToast(res && res.error ? res.error : '操作失败');
+      return;
+    }
+    if (afterOk) afterOk(res);
+    return refresh().then(() => {
+      if (res.detail) showToast(res.detail);
+      else if (res.total) showToast(`卖出 ${res.count} 份，获得 ${res.total} 金币`);
+      else if (res.qty) showToast(`收菜成功：${cfg.CROPS[res.cropId].name} ×${res.qty}`);
+    });
+  }).catch(() => {
+    state.busy = false;
+    showToast('操作异常，请重试');
+  });
+}
+
+function watchAdThen(rewardType, extra) {
+  if (state.busy) return;
+  state.busy = true;
+  backend.watchRewardedAd().then((watched) => {
+    if (!watched) {
+      state.busy = false;
+      showToast('需完整观看广告才能获得道具');
+      return;
+    }
+    const payload = Object.assign({
+      rewardType,
+      nonce: backend.newNonce()
+    }, extra || {});
+    return backend.call('grantAdReward', payload).then((res) => {
+      state.busy = false;
+      if (!res || !res.ok) {
+        showToast(res && res.error ? res.error : '发奖失败');
+        return;
+      }
+      if (res.duplicate) {
+        showToast('该广告奖励已领取');
+        return;
+      }
+      state.panel = null;
+      return refresh().then(() => showToast(res.detail || '奖励已到账'));
+    });
+  }).catch(() => {
+    state.busy = false;
+    showToast('广告异常，请重试');
+  });
+}
+
+const actions = {
+  onPlotTap(index) {
+    const plot = state.plots[index];
+    if (!plot) return;
+    if (!plot.cropId) {
+      state.panel = { type: 'seedSelect', plotIndex: index };
+    } else {
+      state.panel = { type: 'plotAction', plotIndex: index };
+    }
+  },
+  openPanel(type) {
+    state.panel = { type, plotIndex: state.panel ? state.panel.plotIndex : -1 };
+  },
+  closePanel() {
+    state.panel = null;
+  },
+  onPlant(plotIndex, cropId) {
+    run('plant', { plotIndex, cropId }, () => { state.panel = null; });
+  },
+  onHarvest(plotIndex, useDouble) {
+    run('harvest', { plotIndex, useDouble }, () => { state.panel = null; });
+  },
+  onSellAll() {
+    run('sellAll', {});
+  },
+  onBuySeed(cropId) {
+    run('buySeed', { cropId, count: 1 });
+  },
+  onSpeedUp(plotIndex) {
+    watchAdThen('speedUp', { targetPlotIndex: plotIndex });
+  },
+  onDoubleTicket() {
+    watchAdThen('doubleTicket', {});
+  },
+  onFreeSeed() {
+    watchAdThen('freeSeed', {});
+  }
+};
+
+const renderer = createRenderer(canvas, actions);
+
+wx.onTouchStart((e) => {
+  const t = e.touches && e.touches[0];
+  if (!t) return;
+  const p = renderer.toDesign(t.clientX, t.clientY);
+  renderer.hit(p.x, p.y);
+});
+
+let lastDraw = 0;
+function loop() {
+  const now = Date.now();
+  if (now - lastDraw >= 50) {
+    lastDraw = now;
+    renderer.render(state, now + state.timeOffset);
+  }
+  requestAnimationFrame(loop);
+}
+
+refresh().then(loop);
+
+});
+
+// 用网页模拟广告替换本地调试的广告播放，发奖仍走真实后端校验与限额
+const backend = require('./js/backend.js');
+if (backend.isLocalDev) backend.watchRewardedAd = playDemoAd;
+</script>
+</body>
+</html>
